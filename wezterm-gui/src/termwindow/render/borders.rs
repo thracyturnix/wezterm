@@ -9,6 +9,11 @@ impl crate::TermWindow {
         layers: &mut TripleLayerQuadAllocator,
     ) -> anyhow::Result<()> {
         let border_dimensions = self.get_os_border();
+        // A chosen frame color is dimmed on windows without focus, matching
+        // their title bar.
+        let inactive_frame = (config::selected_frame_color().is_some()
+            && self.focused.is_none())
+        .then(|| self.config.window_frame.inactive_titlebar_bg);
 
         if border_dimensions.top.get() > 0
             || border_dimensions.bottom.get() > 0
@@ -27,7 +32,7 @@ impl crate::TermWindow {
                     self.config
                         .window_frame
                         .border_top_color
-                        .map(|c| c.to_linear())
+                        .map(|c| inactive_frame.unwrap_or(c).to_linear())
                         .unwrap_or(border_dimensions.color),
                 )?;
             }
@@ -41,7 +46,7 @@ impl crate::TermWindow {
                     self.config
                         .window_frame
                         .border_left_color
-                        .map(|c| c.to_linear())
+                        .map(|c| inactive_frame.unwrap_or(c).to_linear())
                         .unwrap_or(border_dimensions.color),
                 )?;
             }
@@ -55,7 +60,7 @@ impl crate::TermWindow {
                     self.config
                         .window_frame
                         .border_bottom_color
-                        .map(|c| c.to_linear())
+                        .map(|c| inactive_frame.unwrap_or(c).to_linear())
                         .unwrap_or(border_dimensions.color),
                 )?;
             }
@@ -69,7 +74,7 @@ impl crate::TermWindow {
                     self.config
                         .window_frame
                         .border_right_color
-                        .map(|c| c.to_linear())
+                        .map(|c| inactive_frame.unwrap_or(c).to_linear())
                         .unwrap_or(border_dimensions.color),
                 )?;
             }

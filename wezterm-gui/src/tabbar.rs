@@ -31,7 +31,12 @@ pub enum TabBarItem {
     Tab { tab_idx: usize, active: bool },
     NewTabButton,
     WindowButton(IntegratedTitleButton),
+    /// Opens the window frame color palette
+    FrameColorButton,
 }
+
+/// Nerd Font "palette" symbol, drawn beside the version number
+const PALETTE_GLYPH: &str = "\u{f03d8}";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabEntry {
@@ -352,6 +357,7 @@ impl TabBarState {
         config: &ConfigHandle,
         left_status: &str,
         right_status: &str,
+        version: &str,
     ) -> Self {
         let colors = colors.cloned().unwrap_or_else(TabBarColors::default);
 
@@ -395,7 +401,16 @@ impl TabBarState {
             Self::integrated_title_buttons(mouse_x, &mut x, config, &mut items, &mut line, &colors);
         }
 
-        let left_status_line = parse_status_text(left_status, black_cell.attrs().clone());
+        // The fancy tab bar paints its own background behind the status
+        // text, so leave the cells transparent there; otherwise a tinted
+        // title bar would show patches of the tab bar background.
+        let status_attrs = if config.use_fancy_tab_bar {
+            CellAttributes::default()
+        } else {
+            black_cell.attrs().clone()
+        };
+
+        let left_status_line = parse_status_text(left_status, status_attrs.clone());
         if left_status_line.len() > 0 {
             items.push(TabEntry {
                 item: TabBarItem::LeftStatus,
@@ -458,8 +473,24 @@ impl TabBarState {
 
         // Rather than one tab per tab, show a single bar describing the
         // focused pane of the active tab that uses all of the available width.
+        // The right side shows any status text, the palette button and
+        // then the version number.
+        let mut user_status_line = if right_status.is_empty() {
+            Line::with_width(0, SEQ_ZERO)
+        } else {
+            parse_status_text(&format!("{right_status}  "), status_attrs.clone())
+        };
+        let button_line = parse_status_text(
+            &if config.use_fancy_tab_bar {
+                PALETTE_GLYPH.to_string()
+            } else {
+                format!("{PALETTE_GLYPH} ")
+            },
+            status_attrs.clone(),
+        );
+        let mut version_line = parse_status_text(version, status_attrs.clone());
         let right_status_line_len =
-            parse_status_text(right_status, black_cell.attrs().clone()).len();
+            user_status_line.len() + button_line.len() + version_line.len();
         if config.show_tabs_in_tab_bar {
             if let Some(tab) = tab_info.iter().find(|tab| tab.is_active) {
                 let bar_title = compute_pane_bar_title(tab);
@@ -513,19 +544,72 @@ impl TabBarState {
 
         let status_space_available = title_width.saturating_sub(x);
 
-        let mut right_status_line = parse_status_text(right_status, black_cell.attrs().clone());
-        items.push(TabEntry {
-            item: TabBarItem::RightStatus,
-            title: right_status_line.clone(),
-            x,
-            width: status_space_available,
-        });
-
-        while right_status_line.len() > status_space_available {
-            right_status_line.remove_cell(0, SEQ_ZERO);
+        // When space is short, give up the status text first, then the
+        // start of the version, and keep the palette button if it fits.
+        let fixed_len = button_line.len() + version_line.len();
+        while user_status_line.len() > 0
+            && user_status_line.len() + fixed_len > status_space_available
+        {
+            user_status_line.remove_cell(0, SEQ_ZERO);
+        }
+        let show_button = button_line.len() <= status_space_available;
+        let version_space = if show_button {
+            status_space_available - button_line.len()
+        } else {
+            status_space_available
+        };
+        while version_line.len() > version_space {
+            version_line.remove_cell(0, SEQ_ZERO);
         }
 
-        line.append_line(right_status_line, SEQ_ZERO);
+        let right_len = user_status_line.len()
+            + if show_button { button_line.len() } else { 0 }
+            + version_line.len();
+        let pad = status_space_available.saturating_sub(right_len);
+        if pad > 0 && !config.use_fancy_tab_bar {
+            // Blank space before the right status still drags the window
+            items.push(TabEntry {
+                item: TabBarItem::None,
+                title: Line::with_width(0, SEQ_ZERO),
+                x,
+                width: pad,
+            });
+        }
+        for _ in 0..pad {
+            line.insert_cell(line.len(), black_cell.clone(), title_width, SEQ_ZERO);
+        }
+        x += pad;
+
+        if user_status_line.len() > 0 {
+            let width = user_status_line.len();
+            items.push(TabEntry {
+                item: TabBarItem::RightStatus,
+                title: user_status_line.clone(),
+                x,
+                width,
+            });
+            line.append_line(user_status_line, SEQ_ZERO);
+            x += width;
+        }
+        if show_button {
+            let width = button_line.len();
+            items.push(TabEntry {
+                item: TabBarItem::FrameColorButton,
+                title: button_line.clone(),
+                x,
+                width,
+            });
+            line.append_line(button_line, SEQ_ZERO);
+            x += width;
+        }
+        let width = version_line.len();
+        items.push(TabEntry {
+            item: TabBarItem::RightStatus,
+            title: version_line.clone(),
+            x,
+            width,
+        });
+        line.append_line(version_line, SEQ_ZERO);
         while line.len() < title_width {
             line.insert_cell(x, black_cell.clone(), title_width, SEQ_ZERO);
         }

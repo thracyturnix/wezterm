@@ -1437,6 +1437,8 @@ impl Config {
             cfg.apply_terminator_gruvbox_solarized_ui();
         }
 
+        cfg.apply_frame_color();
+
         if let Some(bg) = BackgroundLayer::with_legacy(self) {
             cfg.background.insert(0, bg);
         }

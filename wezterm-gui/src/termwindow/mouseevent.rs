@@ -490,6 +490,9 @@ impl super::TermWindow {
                 TabBarItem::NewTabButton { .. } => {
                     self.do_new_tab_button_click(MousePress::Left);
                 }
+                TabBarItem::FrameColorButton => {
+                    self.show_frame_color_menu(event.coords.x, event.coords.y);
+                }
                 TabBarItem::None | TabBarItem::LeftStatus | TabBarItem::RightStatus => {
                     let maximized = self
                         .window_state
@@ -543,6 +546,7 @@ impl super::TermWindow {
                 TabBarItem::None
                 | TabBarItem::LeftStatus
                 | TabBarItem::RightStatus
+                | TabBarItem::FrameColorButton
                 | TabBarItem::WindowButton(_) => {}
             },
             WMEK::Press(MousePress::Right) => match item {
@@ -555,6 +559,7 @@ impl super::TermWindow {
                 TabBarItem::None
                 | TabBarItem::LeftStatus
                 | TabBarItem::RightStatus
+                | TabBarItem::FrameColorButton
                 | TabBarItem::WindowButton(_) => {}
             },
             WMEK::Move => match item {
@@ -572,6 +577,7 @@ impl super::TermWindow {
                     context.set_maximize_button_position(bounds);
                 }
                 TabBarItem::WindowButton(_)
+                | TabBarItem::FrameColorButton
                 | TabBarItem::Tab { .. }
                 | TabBarItem::NewTabButton { .. } => {}
             },

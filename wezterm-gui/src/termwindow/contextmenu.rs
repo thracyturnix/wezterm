@@ -32,6 +32,15 @@ enum MenuAction {
     Themes,
     Back,
     ColorScheme(&'static str),
+    FrameColor(Option<config::FrameColor>),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MenuPage {
+    Main,
+    Themes,
+    /// Opened from the title bar palette button
+    FrameColors,
 }
 
 fn color_scheme_file() -> std::path::PathBuf {
@@ -202,12 +211,13 @@ const ADD_DOWN_ICON: &[Poly] = &[
 pub struct ContextMenu {
     element: RefCell<Option<Vec<ComputedElement>>>,
     selected: RefCell<usize>,
-    in_themes: Cell<bool>,
+    page: Cell<MenuPage>,
     origin_x: f32,
     origin_y: f32,
     pane: Arc<dyn Pane>,
     main_items: Vec<MenuItem>,
     theme_items: Vec<MenuItem>,
+    frame_items: Vec<MenuItem>,
 }
 
 impl ContextMenu {
@@ -215,7 +225,7 @@ impl ContextMenu {
         Self {
             element: RefCell::new(None),
             selected: RefCell::new(0),
-            in_themes: Cell::new(false),
+            page: Cell::new(MenuPage::Main),
             origin_x: origin_x.max(0) as f32,
             origin_y: origin_y.max(0) as f32,
             pane,
@@ -312,19 +322,47 @@ impl ContextMenu {
                     action: MenuAction::ColorScheme("Afterglow"),
                 },
             ],
+            frame_items: std::iter::once(MenuItem {
+                label: "Default",
+                action: MenuAction::FrameColor(None),
+            })
+            .chain(config::FRAME_COLORS.iter().map(|color| MenuItem {
+                label: color.label,
+                action: MenuAction::FrameColor(Some(*color)),
+            }))
+            .collect(),
         }
     }
 
+    /// A menu that lists only the window frame colors, with the current
+    /// one selected
+    pub fn new_frame_colors(origin_x: isize, origin_y: isize, pane: Arc<dyn Pane>) -> Self {
+        let menu = Self::new(origin_x, origin_y, pane);
+        menu.page.set(MenuPage::FrameColors);
+        let current = config::selected_frame_color();
+        let selected = menu
+            .frame_items
+            .iter()
+            .position(|item| matches!(item.action, MenuAction::FrameColor(c) if c == current))
+            .unwrap_or(0);
+        *menu.selected.borrow_mut() = selected;
+        menu
+    }
+
     fn items(&self) -> &[MenuItem] {
-        if self.in_themes.get() {
-            &self.theme_items
-        } else {
-            &self.main_items
+        match self.page.get() {
+            MenuPage::Main => &self.main_items,
+            MenuPage::Themes => &self.theme_items,
+            MenuPage::FrameColors => &self.frame_items,
         }
     }
 
     fn show_themes(&self, show: bool, term_window: &mut TermWindow) {
-        self.in_themes.set(show);
+        self.page.set(if show {
+            MenuPage::Themes
+        } else {
+            MenuPage::Main
+        });
         *self.selected.borrow_mut() = if show { 0 } else { self.main_items.len() - 2 };
         self.element.borrow_mut().take();
         term_window.invalidate_modal();
@@ -350,12 +388,18 @@ impl ContextMenu {
         let selected_bg: LinearRgba = colors.hover_background.to_linear();
         let selected_border: LinearRgba = colors.focus_border.to_linear();
         let selected = *self.selected.borrow();
-        let in_themes = self.in_themes.get();
+        let page = self.page.get();
+        // Only the main page has the split buttons and skips their rows
+        let submenu = page != MenuPage::Main;
         let items = self.items();
-        let menu_width = if in_themes { 235. } else { 118. };
+        let menu_width = match page {
+            MenuPage::Main => 118.,
+            MenuPage::Themes => 235.,
+            MenuPage::FrameColors => 150.,
+        };
 
         let mut buttons = Vec::with_capacity(2);
-        for idx in 0..if in_themes { 0 } else { 2 } {
+        for idx in 0..if submenu { 0 } else { 2 } {
             let icon = if idx == 0 {
                 ADD_RIGHT_ICON
             } else {
@@ -411,7 +455,7 @@ impl ContextMenu {
         }
 
         let mut rows = vec![];
-        if !in_themes {
+        if !submenu {
             rows.push(
                 Element::new(&font, ElementContent::Children(buttons))
                     .margin(BoxDimension {
@@ -424,7 +468,7 @@ impl ContextMenu {
             );
         }
 
-        for (idx, item) in items.iter().enumerate().skip(if in_themes { 0 } else { 2 }) {
+        for (idx, item) in items.iter().enumerate().skip(if submenu { 0 } else { 2 }) {
             let bg = if idx == selected {
                 selected_bg.into()
             } else {
@@ -436,10 +480,19 @@ impl ContextMenu {
                 {
                     format!("* {}", item.label)
                 }
+                MenuAction::FrameColor(color) if *color == config::selected_frame_color() => {
+                    format!("{}  \u{2713}", item.label)
+                }
                 _ => item.label.to_string(),
             };
+            let content = match &item.action {
+                MenuAction::FrameColor(color) => {
+                    frame_color_row(&font, *color, label, text_color)
+                }
+                _ => ElementContent::Text(label),
+            };
             rows.push(
-                Element::new(&font, ElementContent::Text(label))
+                Element::new(&font, content)
                     .item_type(UIItemType::ContextMenuItem(idx))
                     .colors(ElementColors {
                         border: BorderColor::default(),
@@ -500,7 +553,7 @@ impl ContextMenu {
 
         let dimensions = term_window.dimensions;
         let estimated_height = metrics.cell_size.height as f32
-            * items.len().saturating_sub(if in_themes { 0 } else { 1 }) as f32
+            * items.len().saturating_sub(if submenu { 0 } else { 1 }) as f32
             + 58.;
         let x = self
             .origin_x
@@ -540,6 +593,14 @@ impl ContextMenu {
         match action {
             MenuAction::Themes => self.show_themes(true, term_window),
             MenuAction::Back => self.show_themes(false, term_window),
+            MenuAction::FrameColor(color) => {
+                term_window.cancel_modal();
+                if let Err(err) = config::set_frame_color(color) {
+                    log::error!("Unable to save frame color: {:#}", err);
+                }
+                // Every window shares the frame color
+                config::reload();
+            }
             MenuAction::ColorScheme(name) => {
                 if let Err(err) = save_color_scheme(name) {
                     log::error!("Unable to save color scheme {}: {:#}", name, err);
@@ -610,7 +671,9 @@ impl Modal for ContextMenu {
         term_window: &mut TermWindow,
     ) -> anyhow::Result<bool> {
         match (key, mods) {
-            (KeyCode::Escape | KeyCode::LeftArrow, KeyModifiers::NONE) if self.in_themes.get() => {
+            (KeyCode::Escape | KeyCode::LeftArrow, KeyModifiers::NONE)
+                if self.page.get() == MenuPage::Themes =>
+            {
                 self.show_themes(false, term_window)
             }
             (KeyCode::Escape, KeyModifiers::NONE) => term_window.cancel_modal(),
@@ -647,7 +710,51 @@ impl Modal for ContextMenu {
     }
 }
 
+/// A menu row with a color swatch in front of the label. The default entry
+/// shows an outlined swatch, meaning the theme's own title bar.
+fn frame_color_row(
+    font: &std::rc::Rc<wezterm_font::LoadedFont>,
+    color: Option<config::FrameColor>,
+    label: String,
+    text_color: LinearRgba,
+) -> ElementContent {
+    let (bg, border): (InheritableColor, LinearRgba) = match color {
+        Some(color) => {
+            let rgba: config::RgbaColor = color.rgb.into();
+            (rgba.to_linear().into(), rgba.to_linear())
+        }
+        None => (InheritableColor::Inherited, text_color),
+    };
+    let swatch = Element::new(font, ElementContent::Text(String::new()))
+        .colors(ElementColors {
+            border: BorderColor::new(border),
+            bg,
+            text: text_color.into(),
+        })
+        .border(BoxDimension::new(Dimension::Pixels(1.)))
+        .min_width(Some(Dimension::Pixels(14.)))
+        .min_height(Some(Dimension::Pixels(14.)))
+        .vertical_align(VerticalAlign::Middle)
+        .margin(BoxDimension {
+            left: Dimension::Pixels(0.),
+            right: Dimension::Pixels(8.),
+            top: Dimension::Pixels(0.),
+            bottom: Dimension::Pixels(0.),
+        });
+    ElementContent::Children(vec![
+        swatch,
+        Element::new(font, ElementContent::Text(label)).vertical_align(VerticalAlign::Middle),
+    ])
+}
+
 impl TermWindow {
+    pub fn show_frame_color_menu(&mut self, x: isize, y: isize) {
+        let Some(pane) = self.get_active_pane_or_overlay() else {
+            return;
+        };
+        self.set_modal(std::rc::Rc::new(ContextMenu::new_frame_colors(x, y, pane)));
+    }
+
     pub fn show_context_menu(&mut self, x: isize, y: isize, pane: Arc<dyn Pane>) {
         self.set_modal(std::rc::Rc::new(ContextMenu::new(x, y, pane)));
     }

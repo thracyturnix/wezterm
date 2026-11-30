@@ -105,6 +105,23 @@ impl crate::TermWindow {
                     })
                     .border(BoxDimension::new(Dimension::Pixels(0.)))
                     .colors(bar_colors.clone()),
+                TabBarItem::FrameColorButton => element
+                    .item_type(UIItemType::TabBar(TabBarItem::FrameColorButton))
+                    .line_height(Some(1.75))
+                    .margin(BoxDimension::new(Dimension::Cells(0.)))
+                    .padding(BoxDimension {
+                        left: Dimension::Cells(0.25),
+                        right: Dimension::Cells(0.25),
+                        top: Dimension::Cells(0.),
+                        bottom: Dimension::Cells(0.),
+                    })
+                    .border(BoxDimension::new(Dimension::Pixels(0.)))
+                    .colors(bar_colors.clone())
+                    .hover_colors(Some(ElementColors {
+                        border: BorderColor::default(),
+                        bg: self.config.window_frame.button_hover_bg.to_linear().into(),
+                        text: bar_colors.text.clone(),
+                    })),
                 TabBarItem::NewTabButton => Element::new(
                     &font,
                     ElementContent::Poly {
@@ -177,7 +194,9 @@ impl crate::TermWindow {
         let right_cells: usize = items
             .iter()
             .map(|item| match item.item {
-                TabBarItem::RightStatus | TabBarItem::WindowButton(_) => item.title.len(),
+                TabBarItem::RightStatus
+                | TabBarItem::FrameColorButton
+                | TabBarItem::WindowButton(_) => item.title.len(),
                 _ => 0,
             })
             .sum();
@@ -206,7 +225,9 @@ impl crate::TermWindow {
         for item in items {
             match item.item {
                 TabBarItem::LeftStatus => left_status.push(item_to_elem(item)),
-                TabBarItem::None | TabBarItem::RightStatus => right_eles.push(item_to_elem(item)),
+                TabBarItem::None | TabBarItem::RightStatus | TabBarItem::FrameColorButton => {
+                    right_eles.push(item_to_elem(item))
+                }
                 TabBarItem::WindowButton(_) => {
                     if self.config.integrated_title_button_alignment
                         == IntegratedTitleButtonAlignment::Left
@@ -270,9 +291,22 @@ impl crate::TermWindow {
                 })
                 .zindex(1),
         );
+        // Keep the version number a little way in from the window edge,
+        // unless window buttons sit at the right end of the bar.
+        let window_buttons_at_right = self
+            .config
+            .window_decorations
+            .contains(window::WindowDecorations::INTEGRATED_BUTTONS)
+            && !window_buttons_at_left;
         children.push(
             Element::new(&font, ElementContent::Children(right_eles))
                 .colors(bar_colors.clone())
+                .padding(BoxDimension {
+                    left: Dimension::Pixels(0.),
+                    right: Dimension::Pixels(if window_buttons_at_right { 0. } else { 4. }),
+                    top: Dimension::Pixels(0.),
+                    bottom: Dimension::Pixels(0.),
+                })
                 .float(Float::Right),
         );
 
