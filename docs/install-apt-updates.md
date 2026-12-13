@@ -15,7 +15,7 @@ repository once:
 ```console
 sudo install -d -m 0755 /usr/share/keyrings
 curl -fsSL https://thracyturnix.github.io/wezterm/thracyturnix-wezterm-archive-keyring.gpg | sudo tee /usr/share/keyrings/thracyturnix-wezterm-archive-keyring.gpg >/dev/null
-echo 'deb [signed-by=/usr/share/keyrings/thracyturnix-wezterm-archive-keyring.gpg] https://thracyturnix.github.io/wezterm stable main' | sudo tee /etc/apt/sources.list.d/thracyturnix-wezterm.list >/dev/null
+echo 'deb [arch=amd64 signed-by=/usr/share/keyrings/thracyturnix-wezterm-archive-keyring.gpg] https://thracyturnix.github.io/wezterm stable main' | sudo tee /etc/apt/sources.list.d/thracyturnix-wezterm.list >/dev/null
 sudo apt update
 sudo apt install wezterm
 ```
