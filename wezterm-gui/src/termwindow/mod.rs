@@ -411,6 +411,9 @@ pub struct TermWindow {
 
     tab_state: RefCell<HashMap<TabId, TabState>>,
     pane_state: RefCell<HashMap<PaneId, PaneState>>,
+    /// Color schemes chosen for individual panes from the right-click
+    /// menu. Panes not listed here use the window's color scheme.
+    pub pane_color_schemes: HashMap<PaneId, String>,
     semantic_zones: HashMap<PaneId, SemanticZoneCache>,
 
     window_background: Vec<LoadedBackgroundLayer>,
@@ -590,10 +593,12 @@ impl TermWindow {
 impl TermWindow {
     pub async fn new_window(mux_window_id: MuxWindowId) -> anyhow::Result<()> {
         let config_overrides = contextmenu::saved_color_scheme_overrides();
-        let config = config::overridden_config(&config_overrides).unwrap_or_else(|err| {
-            log::error!("Unable to apply saved color scheme: {:#}", err);
-            configuration()
-        });
+        let config = config::with_frame_color(
+            config::overridden_config(&config_overrides).unwrap_or_else(|err| {
+                log::error!("Unable to apply saved color scheme: {:#}", err);
+                configuration()
+            }),
+        );
         let dpi = config.dpi.unwrap_or_else(|| ::window::default_dpi()) as usize;
         let fontconfig = Rc::new(FontConfiguration::new(Some(config.clone()), dpi)?);
 
@@ -733,6 +738,7 @@ impl TermWindow {
             last_scroll_info: RenderableDimensions::default(),
             tab_state: RefCell::new(HashMap::new()),
             pane_state: RefCell::new(HashMap::new()),
+            pane_color_schemes: HashMap::new(),
             current_mouse_buttons: vec![],
             current_mouse_capture: None,
             last_mouse_click: None,
@@ -1748,6 +1754,7 @@ impl TermWindow {
                 configuration()
             }
         };
+        let config = config::with_frame_color(config);
         self.config = config.clone();
         self.palette.take();
 
@@ -1810,16 +1817,44 @@ impl TermWindow {
         if let Some(window) = mux.get_window(self.mux_window_id) {
             let term_config: Arc<dyn TerminalConfiguration> =
                 Arc::new(TermConfig::with_config(config.clone()));
+            // Panes with their own color scheme get a config whose palette
+            // is that scheme; panes that share a scheme share a config.
+            let mut scheme_configs: HashMap<String, Arc<dyn TerminalConfiguration>> =
+                HashMap::new();
+            let mut config_for_pane = |pane_id: PaneId| -> Arc<dyn TerminalConfiguration> {
+                let Some(name) = self.pane_color_schemes.get(&pane_id) else {
+                    return Arc::clone(&term_config);
+                };
+                Arc::clone(scheme_configs.entry(name.clone()).or_insert_with(|| {
+                    match config.palette_for_color_scheme(name) {
+                        Some(palette) => {
+                            let pane_config = TermConfig::with_config(config.clone());
+                            pane_config.set_client_palette(palette.into());
+                            Arc::new(pane_config)
+                        }
+                        None => {
+                            log::error!("Color scheme {name:?} for a pane was not found");
+                            Arc::clone(&term_config)
+                        }
+                    }
+                }))
+            };
+            let mut live_panes = std::collections::HashSet::new();
             for tab in window.iter_tabs() {
                 for pane in tab.iter_panes_ignoring_zoom() {
-                    pane.pane.set_config(Arc::clone(&term_config));
+                    let pane_id = pane.pane.pane_id();
+                    live_panes.insert(pane_id);
+                    pane.pane.set_config(config_for_pane(pane_id));
                 }
             }
-            for state in self.pane_state.borrow().values() {
+            for (pane_id, state) in self.pane_state.borrow().iter() {
                 if let Some(overlay) = &state.overlay {
-                    overlay.pane.set_config(Arc::clone(&term_config));
+                    overlay.pane.set_config(config_for_pane(*pane_id));
                 }
             }
+            // Forget the schemes of panes that have closed or moved away
+            self.pane_color_schemes
+                .retain(|pane_id, _| live_panes.contains(pane_id));
             for state in self.tab_state.borrow().values() {
                 if let Some(overlay) = &state.overlay {
                     overlay.pane.set_config(Arc::clone(&term_config));
@@ -3419,6 +3454,33 @@ impl TermWindow {
     /// then that will be returned instead.  Otherwise, if the pane has
     /// an active overlay (such as search or copy mode) then that will
     /// be returned.
+    /// The id of the terminal pane behind `pane_id`: the pane itself, or
+    /// the pane that a copy mode or search overlay with that id covers.
+    pub fn underlying_pane_id(&self, pane_id: PaneId) -> Option<PaneId> {
+        if Mux::get().get_pane(pane_id).is_some() {
+            return Some(pane_id);
+        }
+        self.pane_state
+            .borrow()
+            .iter()
+            .find(|(_, state)| {
+                state
+                    .overlay
+                    .as_ref()
+                    .map_or(false, |overlay| overlay.pane.pane_id() == pane_id)
+            })
+            .map(|(id, _)| *id)
+    }
+
+    /// The color scheme a pane is drawn with: its own, if one was picked
+    /// for it, otherwise the window's
+    pub fn pane_color_scheme(&self, pane_id: PaneId) -> Option<&str> {
+        self.underlying_pane_id(pane_id)
+            .and_then(|id| self.pane_color_schemes.get(&id))
+            .map(String::as_str)
+            .or(self.config.color_scheme.as_deref())
+    }
+
     pub fn get_active_pane_or_overlay(&self) -> Option<Arc<dyn Pane>> {
         let mux = Mux::get();
         let tab = match mux.get_active_tab_for_window(self.mux_window_id) {

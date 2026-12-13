@@ -339,6 +339,16 @@ impl GuiFrontEnd {
         windows
     }
 
+    /// Has every window rebuild its config from the loaded one, without
+    /// running the Lua config again
+    pub fn refresh_window_configs(&self) {
+        for window in self.known_windows.borrow().keys() {
+            window.notify(TermWindowNotif::Apply(Box::new(|tw| {
+                tw.config_was_reloaded();
+            })));
+        }
+    }
+
     pub fn reconcile_workspace(&self) -> Future<()> {
         let mut promise = Promise::new();
         let mux = Mux::get();

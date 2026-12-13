@@ -1437,8 +1437,6 @@ impl Config {
             cfg.apply_terminator_gruvbox_solarized_ui();
         }
 
-        cfg.apply_frame_color();
-
         if let Some(bg) = BackgroundLayer::with_legacy(self) {
             cfg.background.insert(0, bg);
         }
@@ -1554,6 +1552,20 @@ impl Config {
         } else {
             crate::COLOR_SCHEMES.get(scheme_name)
         }
+    }
+
+    /// The palette of the named color scheme, with any `colors` from the
+    /// config laid over it, the same way `color_scheme` is resolved. Used
+    /// for a pane that has its own theme; needs no reload of the Lua config.
+    pub fn palette_for_color_scheme(&self, name: &str) -> Option<Palette> {
+        let palette = self
+            .color_schemes
+            .get(name)
+            .or_else(|| crate::COLOR_SCHEMES.get(name))?;
+        Some(match &self.colors {
+            Some(colors) => palette.overlay_with(colors),
+            None => palette.clone(),
+        })
     }
 
     pub fn initial_size(&self, dpi: u32, cell_pixel_dims: Option<(usize, usize)>) -> TerminalSize {

@@ -33,6 +33,23 @@ impl crate::TermWindow {
         self.fancy_tab_bar.take();
     }
 
+    /// Pixels between the right-hand group and the window edge: the version
+    /// number sits a little way in, unless window buttons end the bar.
+    fn right_group_edge_padding(&self) -> f32 {
+        let window_buttons_at_right = self
+            .config
+            .window_decorations
+            .contains(window::WindowDecorations::INTEGRATED_BUTTONS)
+            && self.config.integrated_title_button_alignment
+                != IntegratedTitleButtonAlignment::Left
+            && self.config.integrated_title_button_style != IntegratedTitleButtonStyle::MacOsNative;
+        if window_buttons_at_right {
+            0.
+        } else {
+            4.
+        }
+    }
+
     pub fn build_fancy_tab_bar(&self, palette: &ColorPalette) -> anyhow::Result<ComputedElement> {
         let tab_bar_height = self.tab_bar_pixel_height()?;
         let font = self.fonts.title_font()?;
@@ -200,8 +217,19 @@ impl crate::TermWindow {
                 _ => 0,
             })
             .sum();
+        // The status and palette elements each add half a cell of padding,
+        // and the right group sits a few pixels in from the window edge.
+        let right_padding_cells: f32 = items
+            .iter()
+            .map(|item| match item.item {
+                TabBarItem::RightStatus | TabBarItem::FrameColorButton => 0.5,
+                _ => 0.,
+            })
+            .sum();
+        let right_edge_px = self.right_group_edge_padding();
         let max_tab_width = (self.dimensions.pixel_width as f32
-            - ((right_cells as f32 + 3.0) * metrics.cell_size.width as f32))
+            - ((right_cells as f32 + right_padding_cells + 3.0) * metrics.cell_size.width as f32)
+            - right_edge_px)
             .max(0.);
 
         // Reserve space for the native titlebar buttons
@@ -291,19 +319,12 @@ impl crate::TermWindow {
                 })
                 .zindex(1),
         );
-        // Keep the version number a little way in from the window edge,
-        // unless window buttons sit at the right end of the bar.
-        let window_buttons_at_right = self
-            .config
-            .window_decorations
-            .contains(window::WindowDecorations::INTEGRATED_BUTTONS)
-            && !window_buttons_at_left;
         children.push(
             Element::new(&font, ElementContent::Children(right_eles))
                 .colors(bar_colors.clone())
                 .padding(BoxDimension {
                     left: Dimension::Pixels(0.),
-                    right: Dimension::Pixels(if window_buttons_at_right { 0. } else { 4. }),
+                    right: Dimension::Pixels(right_edge_px),
                     top: Dimension::Pixels(0.),
                     bottom: Dimension::Pixels(0.),
                 })

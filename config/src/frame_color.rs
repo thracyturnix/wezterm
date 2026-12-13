@@ -4,10 +4,10 @@
 //! window. It applies to every window and is saved to the data directory so
 //! that it survives restarts.
 
-use crate::{Config, Dimension, RgbaColor, DATA_DIR};
+use crate::{Config, ConfigHandle, Dimension, RgbaColor, DATA_DIR};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// Width of the colored border drawn around the window
 pub const FRAME_BORDER_PIXELS: f32 = 4.0;
@@ -129,8 +129,8 @@ pub fn selected_frame_color() -> Option<FrameColor> {
     *selected.get_or_insert_with(|| load_from(&state_file()))
 }
 
-/// Saves and activates a frame color. Call `config::reload()` afterwards so
-/// that every window picks it up.
+/// Saves and activates a frame color. Windows pick it up the next time they
+/// apply their config, through `with_frame_color`.
 pub fn set_frame_color(color: Option<FrameColor>) -> anyhow::Result<()> {
     SELECTED.lock().unwrap().replace(color);
     save_to(&state_file(), color)
@@ -186,13 +186,26 @@ impl FrameColor {
     }
 }
 
+/// Returns `config` with the chosen frame color applied, or unchanged when
+/// the theme's default title bar is selected. The color is applied here,
+/// after the Lua config has loaded, so that changing it never needs a
+/// reload: a reload would fail, and leave the old color, whenever the
+/// user's config file has an error.
+pub fn with_frame_color(config: ConfigHandle) -> ConfigHandle {
+    let Some(color) = selected_frame_color() else {
+        return config;
+    };
+    let mut tinted = (*config.config).clone();
+    tinted.apply_frame_color(color);
+    ConfigHandle {
+        config: Arc::new(tinted),
+        generation: config.generation,
+    }
+}
+
 impl Config {
-    /// Tints the title bar and adds a matching window border when a frame
-    /// color has been chosen
-    pub(crate) fn apply_frame_color(&mut self) {
-        let Some(color) = selected_frame_color() else {
-            return;
-        };
+    /// Tints the title bar and adds a matching window border
+    fn apply_frame_color(&mut self, color: FrameColor) {
         let rgba = |c: (u8, u8, u8)| -> RgbaColor { c.into() };
         let active = color.active_bg();
         let inactive = color.inactive_bg();

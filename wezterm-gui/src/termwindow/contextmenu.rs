@@ -476,7 +476,7 @@ impl ContextMenu {
             };
             let label = match &item.action {
                 MenuAction::ColorScheme(name)
-                    if term_window.config.color_scheme.as_deref() == Some(name) =>
+                    if term_window.pane_color_scheme(self.pane.pane_id()) == Some(name) =>
                 {
                     format!("* {}", item.label)
                 }
@@ -598,24 +598,27 @@ impl ContextMenu {
                 if let Err(err) = config::set_frame_color(color) {
                     log::error!("Unable to save frame color: {:#}", err);
                 }
-                // Every window shares the frame color
-                config::reload();
+                // Every window shares the frame color. Rebuild each window's
+                // config rather than reloading the Lua config, so that the
+                // color still applies while the config file has an error.
+                crate::frontend::front_end().refresh_window_configs();
             }
             MenuAction::ColorScheme(name) => {
+                // The theme applies to the pane the menu was opened on. It
+                // is also saved as the theme for windows opened later.
                 if let Err(err) = save_color_scheme(name) {
                     log::error!("Unable to save color scheme {}: {:#}", name, err);
                 }
-                let mut overrides = match &term_window.config_overrides {
-                    Value::Object(object) => object.clone(),
-                    _ => Default::default(),
-                };
-                overrides.insert(
-                    Value::String("color_scheme".to_string()),
-                    Value::String(name.to_string()),
-                );
                 term_window.cancel_modal();
-                term_window.config_overrides = Value::Object(overrides);
-                term_window.config_was_reloaded();
+                match term_window.underlying_pane_id(self.pane.pane_id()) {
+                    Some(pane_id) => {
+                        term_window
+                            .pane_color_schemes
+                            .insert(pane_id, name.to_string());
+                        term_window.config_was_reloaded();
+                    }
+                    None => log::warn!("No pane to apply color scheme {name:?} to"),
+                }
             }
             MenuAction::Key(action) => {
                 term_window.cancel_modal();
